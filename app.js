@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id), historyRows=[], panel=$('panel');
+﻿const $=id=>document.getElementById(id), historyRows=[], panel=$('panel');
 let page='Ask', health='Not checked', checking=false;
 function add(parent,tag,text){
  const node=document.createElement(tag);
@@ -51,7 +51,7 @@ async function fetchDocs(lang,term){
  return (data.query?.pages||[]).sort((a,b)=>a.index-b.index);
 }
 
-const endpoint='';
+const endpoint='https://engaged-creature-award-supporting.trycloudflare.com';
 async function probe(){
  checking=true;render();
  try{
