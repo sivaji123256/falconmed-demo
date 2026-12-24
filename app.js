@@ -1,4 +1,4 @@
-﻿const $=id=>document.getElementById(id), historyRows=[], panel=$('panel');
+const $=id=>document.getElementById(id), historyRows=[], panel=$('panel');
 let page='Ask', health='Not checked', checking=false;
 function add(parent,tag,text){
  const node=document.createElement(tag);
@@ -11,18 +11,16 @@ function render(){
  $('ask').hidden=page!=='Ask';panel.hidden=page==='Ask';
  for(const b of $('tabs').children)b.classList.toggle('active',b.textContent===page);
  if(panel.hidden)return;
- panel.replaceChildren();add(panel,'small','Browser session · public search');add(panel,'h2',page);
+ panel.replaceChildren();add(panel,'small','Browser session · FalconMed');add(panel,'h2',page);
  const last=historyRows[0], good=historyRows.filter(x=>!x.error);
  if(page==='Health'){
-  row('Website','Loaded');row('English / Arabic search',health);
+  row('Website','Loaded');row('Hosted API',health);
   row('Falcon GPU · Qdrant · reranker','Private · not connected');
   row('Completed searches',good.length+' / '+historyRows.length);
   const b=add(panel,'button','Run health check');b.disabled=checking;b.onclick=probe;
-  add(panel,'p','Checks both public search endpoints. No private service health data is available here.');
+  add(panel,'p','Checks the hosted readiness endpoint.');
  }else if(page==='Tokens'){
-  row('LLM calls','0');row('Prompt tokens','0');row('Generated tokens','0');
-  row('Last question length',last?last.chars+' characters':'—');
-  add(panel,'p','The public site extracts source text without an LLM. Private Falcon token usage is unavailable, not zero.');
+  row('Last prompt tokens',last?.info?.prompt_tokens??'Unavailable');row('Last completion tokens',last?.info?.completion_tokens??'Unavailable');
  }else if(page==='Traces'){
   if(!last)add(panel,'p','Ask a question to record your first trace.');
   for(const x of historyRows){
@@ -52,43 +50,32 @@ async function fetchDocs(lang,term){
  const data=await response.json();if(data.error)throw Error();
  return (data.query?.pages||[]).sort((a,b)=>a.index-b.index);
 }
+
+const endpoint='';
 async function probe(){
- checking=true;health='Checking…';render();
- health=(await Promise.all([['en','Diabetes'],['ar','السكري']].map(async ([l,q])=>{
- const start=performance.now();try{const docs=await fetchDocs(l,q);if(!docs.length)throw Error();return l+' OK '+Math.round(performance.now()-start)+' ms'}catch{return l+' unavailable'}
- }))).join(' / ');checking=false;render();
-}
-const words=s=>s.toLowerCase().replace(/[ً-ْ]/g,'').match(/[\p{L}\p{N}]+/gu)||[];
-$('search').onsubmit=async e=>{
- e.preventDefault();const q=$('q').value.trim();if(!q)return;
- const ar=/[ء-ي]/.test(q),lang=ar?'ar':'en',out=$('result'),start=performance.now();
- const trace={lang,id:crypto.randomUUID().slice(0,12),chars:[...q].length,time:new Date().toLocaleTimeString(),steps:[],sources:[],shown:0};
- let mark=start;
- function stage(s){const now=performance.now();trace.steps.push(s+' · '+Math.round(now-mark)+' ms');mark=now}
- $('go').disabled=true;out.textContent=ar?'جارٍ البحث…':'Searching sources…';
+ checking=true;render();
  try{
- const terms=[...new Set(words(q).filter(w=>!('what which who why where when how can could is are do does did i you please tell me explain about a an the for to of with in my should have it and ما هي هو عن من في كيف هل على و ماذا لي التي'.split(' ').includes(w))))];
- stage('Prepare query');
- const docs=await fetchDocs(lang,terms.join(' ')||q);trace.count=docs.length;stage('Retrieve '+docs.length+' documents');
- const ranked=[];
- for(const doc of docs){
- const sentences=(doc.extract||'').split(/\n+|(?<=[.!?؟])\s+/).filter(s=>s.length>35&&s.length<650&&!s.startsWith('==')&&!s.endsWith('...'));
- const norm=w=>w.replace(/^ال/,"");const matches=s=>terms.filter(w=>words(s).map(norm).includes(norm(w))).length;
- const best=sentences.map((s,i)=>({s,score:matches(s)+2*terms.filter(w=>!words(doc.title).includes(w)&&words(s).includes(w)).length+1/(i+2)})).sort((a,b)=>b.score-a.score)[0];
- if(best&&(matches(doc.title)||matches(best.s)>=Math.min(2,terms.length)&&terms.length>1))ranked.push({doc,...best,rank:best.score+matches(doc.title)*2+1/doc.index});
- }
- ranked.sort((a,b)=>b.rank-a.rank);stage('Rank passages');out.replaceChildren();
- add(out,'small',ar?'مقتطفات من ويكيبيديا':'Wikipedia · source excerpts');
- for(const {doc,s} of ranked.slice(0,3)){
- add(out,'h2',doc.title);add(out,'p',s);
- const a=add(out,'a',ar?'اقرأ المصدر ↗':'Read full source ↗');a.href='https://'+lang+'.wikipedia.org/?curid='+Number(doc.pageid);a.target='_blank';a.rel='noopener noreferrer';
- add(out,'hr','');trace.sources.push(doc.title);trace.shown++;
- }
- if(!trace.shown)add(out,'p',ar?'لم نجد نصاً مطابقاً. جرّب صياغة أخرى.':'No matching passage found. Try a more specific question.');
- stage('Display sources');
- }catch{trace.error=true;stage('Search failed');out.textContent=ar?'تعذر البحث. حاول مجدداً.':'Search unavailable. Please retry or check Health.'}
- finally{trace.total=Math.round(performance.now()-start);historyRows.unshift(trace);historyRows.length=Math.min(100,historyRows.length);$('go').disabled=false;
- add(out,'small','Trace '+trace.id+' · '+trace.total+' ms · '+trace.shown+' sources');render()}
+  if(!endpoint)throw Error();
+  const r=await fetch(endpoint+'/ready',{signal:AbortSignal.timeout(15000)});
+  health=(await r.json()).status==='ready'?'Ready':'Unavailable';
+ }catch{health=endpoint?'Unavailable':'Not configured'}
+ checking=false;render();
+}
+$('go').disabled=!endpoint;
+$('key').hidden=!endpoint;
+$('search').onsubmit=async e=>{
+ e.preventDefault();if(!endpoint)return;
+ const start=performance.now(),out=$('result'),question=$('q').value.trim();
+ const x={time:new Date().toLocaleTimeString(),lang:/[\u0600-\u06ff]/.test(question)?'ar':'en',chars:question.length,steps:[],sources:[],id:'No backend trace'};
+ $('go').disabled=true;out.textContent='Searching PEACH and checking evidence?';
+ try{
+ const r=await fetch(endpoint+'/ask',{method:'POST',headers:{Authorization:'Bearer '+$('key').value.trim(),'Content-Type':'application/json'},body:JSON.stringify({question}),signal:AbortSignal.timeout(190000)});
+ if(!r.ok)throw Error('Request failed: '+r.status);
+ const d=await r.json();x.id=d.trace_id;x.info=d.inference||{};x.count=d.retrieval_count;x.shown=d.citations.length;
+ out.replaceChildren();add(out,'small',d.abstained?'Insufficient evidence':x.info.mode||'Answer');add(out,'h2',d.answer);
+ for(const ref of d.citations){x.sources.push(ref.title);add(out,'strong',ref.title);add(out,'p',ref.text)}
+ x.steps.push('Retrieved: '+(x.count??'unknown'),'Inference ms: '+(x.info.latency_ms??'unavailable'),'Cached: '+Boolean(d.cached));add(out,'p','Trace: '+x.id);
+ }catch(err){x.error=true;out.textContent=err.message}
+ finally{x.total=Math.round(performance.now()-start);historyRows.unshift(x);historyRows.length=Math.min(100,historyRows.length);$('go').disabled=false;render()}
 };
 render();
-
