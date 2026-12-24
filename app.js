@@ -21,7 +21,7 @@ function render(){
  const refresh=add(bar,'button',checking?'Updating…':'Refresh ↻');refresh.disabled=checking;refresh.onclick=probe;
  add(panel,'h2',page);
  if(notice)add(panel,'p',notice);
- if(!$('key').value.trim()){
+ if(!readerKey()){
   const login=add(panel,'button','Enter reader key →');login.onclick=()=>{switchTab('Ask');$('key').focus()};return
  }
  if(!data)return;
@@ -75,21 +75,28 @@ function switchTab(name){page=name;render();if(name!=='Ask')probe()}
 for(const name of ['Ask','Traces','Health','Tokens','Latency','Retrieval','GPU','Evaluation','Alerts']){
  const b=add($('tabs'),'button',name);b.onclick=()=>switchTab(name);
 }
-$('key').oninput=()=>{requestNo++;data=null;selected='';notice='';checking=false;historyRows.length=0;$('result').replaceChildren()};
+
+function readerKey(){return $('key').value.trim().replace(/^Bearer(?:\s+|$)/i,'').trim()}
+function authError(){
+ $('access').textContent=' Key rejected (401). Paste the current web reader key, not a monitoring token.';
+ $('key').focus();$('key').select();
+ return 'Authentication failed before search. Replace the reader key and press Ask again.';
+}
+$('key').oninput=()=>{$('access').textContent='';requestNo++;data=null;selected='';notice='';checking=false;historyRows.length=0;$('result').replaceChildren()};
 async function probe(){
- const key=$('key').value.trim(),id=++requestNo;
+ const key=readerKey(),id=++requestNo;
  if(!key){notice='Connect with your reader key to view telemetry.';render();return}
  checking=true;notice='';render();
  const trace=page==='Traces'?selected:'';
  try{
  const [r,h]=await Promise.all([fetch(endpoint+'/monitor'+(trace?'?trace='+encodeURIComponent(trace):''),{headers:{Authorization:'Bearer '+key},cache:'no-store',signal:AbortSignal.timeout(12000)}),fetch(endpoint+'/ready',{signal:AbortSignal.timeout(10000)}).catch(()=>null)]);
- if(!r.ok)throw Error(r.status===401?'Invalid reader key.':r.status===422?'Enter a valid trace UUID.':'Monitoring unavailable.');
+ if(!r.ok)throw Error(r.status===401?id===requestNo?authError():'Invalid reader key.':r.status===422?'Enter a valid trace UUID.':'Monitoring unavailable.');
  const sample=await r.json();
  if(id===requestNo){data={...sample,selected:trace};health=h?.ok?'Ready':'Unavailable'}
  }catch(err){if(id===requestNo){data=null;notice=err.message}}
  finally{if(id===requestNo){checking=false;render()}}
 }
-setInterval(()=>{if(!document.hidden&&page!=='Ask'&&!checking&&$('key').value.trim()&&document.activeElement.tagName!=='INPUT')probe()},30000);
+setInterval(()=>{if(!document.hidden&&page!=='Ask'&&!checking&&readerKey()&&document.activeElement.tagName!=='INPUT')probe()},30000);
 
 const endpoint='https://engaged-creature-award-supporting.trycloudflare.com';
 $('go').disabled=!endpoint;
@@ -97,11 +104,20 @@ $('key').hidden=!endpoint;
 $('search').onsubmit=async e=>{
  e.preventDefault();if(!endpoint)return;
  const reader=$('key').value;const start=performance.now(),out=$('result'),question=$('q').value.trim();
+ if(!readerKey()){
+  $('access').textContent=' Enter your web reader key before asking.';
+  $('key').focus();return;
+ }
+ if(!question){$('q').focus();return}
  const x={time:new Date().toLocaleTimeString(),lang:/[\u0600-\u06ff]/.test(question)?'ar':'en',chars:question.length,steps:[],sources:[],id:'No backend trace'};
  $('go').disabled=true;out.textContent='Searching PEACH and checking evidence…';
  try{
- const r=await fetch(endpoint+'/ask',{method:'POST',headers:{Authorization:'Bearer '+$('key').value.trim(),'Content-Type':'application/json'},body:JSON.stringify({question}),signal:AbortSignal.timeout(190000)});
- if(!r.ok)throw Error('Request failed: '+r.status);
+ const r=await fetch(endpoint+'/ask',{method:'POST',headers:{Authorization:'Bearer '+readerKey(),'Content-Type':'application/json'},body:JSON.stringify({question}),signal:AbortSignal.timeout(190000)});
+ if(reader!==$('key').value)return;
+ if(r.status===401)throw Error(authError());
+ if(r.status===429)throw Error('Too many requests. Wait a minute and try again.');
+ if(!r.ok)throw Error('Search unavailable (HTTP '+r.status+'). Please retry.');
+ $('access').textContent=' Reader authenticated';
  const d=await r.json();if(reader!==$('key').value)return;x.id=d.trace_id;selected=x.id;x.info=d.inference||{};x.count=d.retrieval_count;x.shown=d.citations.length;
  out.replaceChildren();
  const reason=x.info.abstention_reason;
@@ -111,7 +127,7 @@ $('search').onsubmit=async e=>{
  const body=add(out,'p',d.abstained?message:d.answer);body.style.whiteSpace='pre-line';
  for(const ref of d.citations){x.sources.push(ref.title);add(out,'strong',ref.title);if(!d.answer.includes(ref.text))add(out,'p',ref.text)}
  x.steps.push('Retrieved: '+(x.count??'unknown'),'Inference ms: '+(x.info.latency_ms??'unavailable'),'Cached: '+Boolean(d.cached));add(out,'p','Trace: '+x.id);
- }catch(err){x.error=true;out.textContent=err.message}
+ }catch(err){x.error=true;if(reader===$('key').value)out.textContent=err.name==='TimeoutError'?'Search timed out. Please retry.':err.message}
  finally{x.total=Math.round(performance.now()-start);if(reader===$('key').value)historyRows.unshift(x);historyRows.length=Math.min(100,historyRows.length);$('go').disabled=false;render()}
 };
 render();
