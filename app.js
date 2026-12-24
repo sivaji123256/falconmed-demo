@@ -1,4 +1,4 @@
-﻿const $=id=>document.getElementById(id), historyRows=[], panel=$('panel');
+const $=id=>document.getElementById(id), historyRows=[], panel=$('panel');
 let page='Ask', health='Not checked', checking=false;
 function add(parent,tag,text){
  const node=document.createElement(tag);
@@ -72,8 +72,13 @@ $('search').onsubmit=async e=>{
  const r=await fetch(endpoint+'/ask',{method:'POST',headers:{Authorization:'Bearer '+$('key').value.trim(),'Content-Type':'application/json'},body:JSON.stringify({question}),signal:AbortSignal.timeout(190000)});
  if(!r.ok)throw Error('Request failed: '+r.status);
  const d=await r.json();x.id=d.trace_id;x.info=d.inference||{};x.count=d.retrieval_count;x.shown=d.citations.length;
- out.replaceChildren();add(out,'small',d.abstained?'Insufficient evidence':x.info.mode||'Answer');add(out,'h2',d.answer);
- for(const ref of d.citations){x.sources.push(ref.title);add(out,'strong',ref.title);add(out,'p',ref.text)}
+ out.replaceChildren();
+ const reason=x.info.abstention_reason;
+ if(reason)x.steps.push('Verification: '+reason.replaceAll('_',' '));
+ add(out,'small',d.abstained?(x.count?'Sources found ? answer withheld':'No matching evidence'):x.info.mode==='source_excerpt'?'Leaflet excerpt':'FalconMed answer');
+ const message=x.count?'The retrieved passages did not support a verified answer. Try the exact product name and one question at a time.':'No matching passage was found. Check the product spelling and strength.';
+ const body=add(out,'p',d.abstained?message:d.answer);body.style.whiteSpace='pre-line';
+ for(const ref of d.citations){x.sources.push(ref.title);add(out,'strong',ref.title);if(!d.answer.includes(ref.text))add(out,'p',ref.text)}
  x.steps.push('Retrieved: '+(x.count??'unknown'),'Inference ms: '+(x.info.latency_ms??'unavailable'),'Cached: '+Boolean(d.cached));add(out,'p','Trace: '+x.id);
  }catch(err){x.error=true;out.textContent=err.message}
  finally{x.total=Math.round(performance.now()-start);historyRows.unshift(x);historyRows.length=Math.min(100,historyRows.length);$('go').disabled=false;render()}
